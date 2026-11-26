@@ -118,6 +118,57 @@ test('isolated actual Automatic page: ownership feedback and correlated, lossles
     action: request.type, requestId: request.requestId, ok, config: request.config ?? config, ...extra,
   })
   try {
+    await t.test('Chinese timeline, single-output scopes, all devices and rule deletion', async () => {
+      const devices = ['A', 'B', 'C'].map(name => ({
+        port: name.toLowerCase(), name, outputs: [{ id: 'out1', name: 'Output 1',
+          segments: name === 'A' ? [{ id: 'seg1', name: '分区一' }] : [],
+        }],
+      }))
+      const instance = await open({ locale: 'zh-CN', width: 375, initial: { ...snapshot, devices } })
+      const { page } = instance
+      try {
+        await emit(page, 'activity', [{
+          id: 'activity', timestamp: '2026-11-26T07:13:01Z', kind: 'scheduler',
+          title: 'Scheduler recomputed', context: { source: 'rule', name: 'Media rule' },
+        }])
+        await expect(page.getByText('已重新检查规则', { exact: true })).toBeVisible()
+        await expect(page.getByText('当前生效规则 · Media rule', { exact: true })).toBeVisible()
+        await page.getByRole('button', { name: '编辑', exact: true }).first().click()
+        const editor = page.getByRole('dialog')
+        await editor.getByRole('button', { name: '添加动作', exact: true }).click()
+        const scope = editor.getByRole('combobox', { name: '作用域', exact: true })
+        assert.deepEqual(await scope.locator('option').allTextContents(), ['全部设备', 'A', 'B', 'C'])
+        await expect(scope.locator('option:checked')).toHaveText('全部设备')
+        const details = editor.getByRole('checkbox', { name: '显示输出口和分区' })
+        await details.press('Space')
+        await expect(scope.locator('option').filter({ hasText: 'A / 分区一' })).toHaveCount(1)
+        await details.press('Space')
+        await expect(scope.locator('option').filter({ hasText: 'A / 分区一' })).toHaveCount(0)
+        await editor.getByRole('button', { name: '保存', exact: true }).click()
+        const [write] = await mutations(page)
+        assert.deepEqual(write.config.rules[0].actions[0].scope, { port: '', all_devices: true })
+        await settle(page, write)
+        await expect(editor).toBeHidden()
+        const remove = page.locator('#root').getByRole('button', { name: '删除', exact: true })
+        await remove.click()
+        const prompt = page.getByRole('alertdialog', { name: '删除规则？' })
+        await expect(prompt.getByText('Media rule', { exact: true })).toBeVisible()
+        const cancel = prompt.getByRole('button', { name: '取消', exact: true })
+        const confirm = prompt.getByRole('button', { name: '删除规则', exact: true })
+        await expect(cancel).toBeFocused()
+        assert.ok(Math.abs((await cancel.boundingBox()).y - (await confirm.boundingBox()).y) < 2)
+        await cancel.click()
+        await expect(prompt).toBeHidden()
+        assert.equal((await mutations(page)).length, 1)
+        await remove.click()
+        await confirm.click()
+        const [, deletion] = await mutations(page)
+        assert.equal(deletion.type, 'delete_rule')
+        assert.equal(deletion.ruleId, 'media-rule')
+        await settle(page, deletion, true, { config: { ...config, rules: [] } })
+        await expect(remove).toHaveCount(0)
+      } finally { await instance.close() }
+    })
     await t.test('media edits survive failure, unrelated/old replies, duplicate input, and baseline save', async () => {
       const instance = await open()
       const { page } = instance
@@ -201,6 +252,7 @@ test('isolated actual Automatic page: ownership feedback and correlated, lossles
       try {
         await expect(page.getByRole('button', { name: 'Add Rule', exact: true })).toBeDisabled()
         await emit(page, 'snapshot', snapshot)
+        await expect(page.getByRole('button', { name: 'Add Rule', exact: true })).toBeEnabled()
         const enabled = page.getByRole('checkbox', { name: 'Automation enabled', exact: true })
         await enabled.press('Space')
         assert.equal((await mutations(page)).length, 1)

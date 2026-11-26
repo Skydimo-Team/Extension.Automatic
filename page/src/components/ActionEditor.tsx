@@ -1,6 +1,7 @@
 import {
   Box,
   Button,
+  Checkbox,
   Field,
   HStack,
   Input,
@@ -9,6 +10,7 @@ import {
   Text,
 } from '@chakra-ui/react'
 import type { ReactNode } from 'react'
+import { useState } from 'react'
 import { t } from '../i18n'
 import type {
   EffectInfo,
@@ -237,6 +239,8 @@ function ParameterFields(props: {
 }
 
 export function ActionEditor({ actions, effects, scopeOptions, onChange }: Props) {
+  const [showDetailedScopes, setShowDetailedScopes] = useState(false)
+  const hasDetailedScopes = scopeOptions.some((option) => option.scope.output_id !== undefined)
   function updateAction(index: number, nextAction: ScopeAction) {
     const next = cloneData(actions)
     next[index] = nextAction
@@ -251,6 +255,17 @@ export function ActionEditor({ actions, effects, scopeOptions, onChange }: Props
 
   return (
     <Stack gap="4">
+      {actions.length > 0 && hasDetailedScopes && (
+        <Checkbox.Root
+          size="sm"
+          checked={showDetailedScopes}
+          onCheckedChange={({ checked }) => setShowDetailedScopes(checked === true)}
+        >
+          <Checkbox.HiddenInput />
+          <Checkbox.Control />
+          <Checkbox.Label>{t('showDetailedScopes')}</Checkbox.Label>
+        </Checkbox.Root>
+      )}
       {actions.length === 0 ? (
         <Text fontSize="sm" color="fg.muted">
           {t('addAction')}
@@ -261,9 +276,14 @@ export function ActionEditor({ actions, effects, scopeOptions, onChange }: Props
         const effect = effects.find((entry) => entry.id === action.effectId)
         const currentScopeKey = scopeOptions.find((option) =>
           option.scope.port === action.scope.port &&
-          option.scope.output_id === action.scope.output_id &&
+          option.scope.all_devices === action.scope.all_devices &&
+          (option.scope.output_id === action.scope.output_id ||
+            (option.collapsedOutputId !== undefined && option.collapsedOutputId === action.scope.output_id)) &&
           option.scope.segment_id === action.scope.segment_id,
         )?.key ?? ''
+        const visibleScopes = showDetailedScopes ? scopeOptions : scopeOptions.filter((option) =>
+          !option.scope.output_id || option.key === currentScopeKey,
+        )
 
         return (
           <Box
@@ -295,14 +315,11 @@ export function ActionEditor({ actions, effects, scopeOptions, onChange }: Props
                   value={currentScopeKey}
                   onChange={(value) => {
                     const scope = scopeOptions.find((option) => option.key === value)?.scope
-                    updateAction(index, {
-                      ...action,
-                      scope: scope ?? { port: '' },
-                    })
+                    if (scope) updateAction(index, { ...action, scope })
                   }}
                 >
-                  <option value="">{t('selectScope')}</option>
-                  {scopeOptions.map((option) => (
+                  {!currentScopeKey && <option value="" disabled>{t('unavailableScope')}</option>}
+                  {visibleScopes.map((option) => (
                     <option key={option.key} value={option.key}>
                       {option.label}
                     </option>
@@ -425,7 +442,7 @@ export function ActionEditor({ actions, effects, scopeOptions, onChange }: Props
         onClick={() =>
           onChange([
             ...actions,
-            createEmptyAction(scopeOptions[0]?.scope),
+            createEmptyAction(),
           ])
         }
       >

@@ -4,11 +4,13 @@ import {
   Box,
   Button,
   Checkbox,
+  Dialog,
   Flex,
   Grid,
   GridItem,
   Heading,
   HStack,
+  Portal,
   Separator,
   SimpleGrid,
   Stack,
@@ -21,6 +23,7 @@ import { bridge } from './bridge'
 import { normalizeActions, normalizeConfig } from './config'
 import { isConfigSnapshot, matchingMutation, normalizeSkippedActions } from './scheduler'
 import { t, useLocale } from './i18n'
+import { activityCopy, formatTimestamp } from './activity'
 import { RuleEditorDrawer, type EditorState } from './components/RuleEditorDrawer'
 import { SchedulerFeedback } from './components/SchedulerFeedback'
 import type {
@@ -43,7 +46,7 @@ import {
 } from './types'
 
 function flattenScopeOptions(devices: typeof EMPTY_SNAPSHOT.devices): ScopeOption[] {
-  const options: ScopeOption[] = []
+  const options: ScopeOption[] = [{ key: 'all-devices', label: t('allDevices'), scope: { port: '', all_devices: true } }]
 
   for (const device of devices) {
     const outputs = Array.isArray(device.outputs) ? device.outputs : []
@@ -51,20 +54,25 @@ function flattenScopeOptions(devices: typeof EMPTY_SNAPSHOT.devices): ScopeOptio
       key: `${device.port}::device`,
       label: device.name,
       scope: { port: device.port },
+      collapsedOutputId: outputs.length === 1 ? outputs[0].id : undefined,
     })
 
     for (const output of outputs) {
       const segments = Array.isArray(output.segments) ? output.segments : []
-      options.push({
-        key: `${device.port}::${output.id}`,
-        label: `${device.name} / ${output.name}`,
-        scope: { port: device.port, output_id: output.id },
-      })
+      if (outputs.length > 1) {
+        options.push({
+          key: `${device.port}::${output.id}`,
+          label: `${device.name} / ${output.name}`,
+          scope: { port: device.port, output_id: output.id },
+        })
+      }
 
       for (const segment of segments) {
         options.push({
           key: `${device.port}::${output.id}::${segment.id}`,
-          label: `${device.name} / ${output.name} / ${segment.name}`,
+          label: outputs.length === 1
+            ? `${device.name} / ${segment.name}`
+            : `${device.name} / ${output.name} / ${segment.name}`,
           scope: {
             port: device.port,
             output_id: output.id,
@@ -236,21 +244,9 @@ function normalizeActivity(entries: unknown): ActivityEntry[] {
         kind: typeof value.kind === 'string' ? value.kind : 'info',
         title: typeof value.title === 'string' ? value.title : 'Event',
         detail: typeof value.detail === 'string' ? value.detail : undefined,
+        context: value.context && typeof value.context === 'object' ? value.context : undefined,
       }
     })
-}
-
-function formatTimestamp(value?: string) {
-  if (!value) {
-    return 'n/a'
-  }
-
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) {
-    return value
-  }
-
-  return date.toLocaleString()
 }
 
 function statusText(status: BridgeStatus) {
@@ -309,6 +305,7 @@ function App() {
   const [activity, setActivity] = useState<ActivityEntry[]>([])
   const [status, setStatus] = useState<BridgeStatus>('disconnected')
   const [editor, setEditor] = useState<EditorState | null>(null)
+  const [ruleToDelete, setRuleToDelete] = useState<RuleConfig | null>(null)
   const [flash, setFlash] = useState<{ kind: 'error' | 'success'; text: string } | null>(null)
   const [snapshotReady, setSnapshotReady] = useState(false)
   const [pendingAction, setPendingAction] = useState<string | null>(null)
@@ -476,12 +473,10 @@ function App() {
     sendMutation('reorder_rules', { ruleIds: nextIds })
   }
 
-  function deleteRule(ruleId: string) {
-    if (pending.current || mutationDisabled) return
-    if (!window.confirm(`${t('delete')}?`)) {
-      return
-    }
-    sendMutation('delete_rule', { ruleId })
+  function deleteRule() {
+    if (!ruleToDelete || pending.current || mutationDisabled) return
+    sendMutation('delete_rule', { ruleId: ruleToDelete.id })
+    setRuleToDelete(null)
   }
 
   return (
@@ -639,7 +634,7 @@ function App() {
                             >
                               {t('moveDown')}
                             </Button>
-                            <Button size="xs" variant="ghost" colorPalette="red" disabled={mutationDisabled} onClick={() => deleteRule(rule.id)}>
+                            <Button size="xs" variant="ghost" colorPalette="red" disabled={mutationDisabled} onClick={() => setRuleToDelete(rule)}>
                               {t('delete')}
                             </Button>
                           </HStack>
@@ -717,7 +712,9 @@ function App() {
                     </Text>
                   ) : (
                     <Stack gap={4}>
-                      {activity.slice(0, 8).map((entry) => (
+                      {activity.slice(0, 8).map((entry) => {
+                        const { title, detail } = activityCopy(entry)
+                        return (
                         <Box
                           key={entry.id}
                           position="relative"
@@ -747,20 +744,21 @@ function App() {
                           <VStack align="start" gap={0.5}>
                             <HStack justify="space-between" w="full">
                               <Text fontSize="sm" fontWeight="medium">
-                                {entry.title}
+                                {title}
                               </Text>
                               <Text fontSize="xs" color="fg.muted">
-                                {formatTimestamp(entry.timestamp).split(' ')[1] || formatTimestamp(entry.timestamp)}
+                                {formatTimestamp(entry.timestamp, true)}
                               </Text>
                             </HStack>
-                            {entry.detail && (
+                            {detail && (
                               <Text fontSize="xs" color="fg.muted" lineClamp="2">
-                                {entry.detail}
+                                {detail}
                               </Text>
                             )}
                           </VStack>
                         </Box>
-                      ))}
+                        )
+                      })}
                     </Stack>
                   )}
                 </Card.Body>
@@ -814,6 +812,41 @@ function App() {
         </Grid>
       </Stack>
 
+      <Dialog.Root
+        role="alertdialog"
+        placement="center"
+        size="sm"
+        closeOnInteractOutside={false}
+        open={ruleToDelete !== null}
+        onOpenChange={({ open }) => { if (!open) setRuleToDelete(null) }}
+      >
+        <Portal>
+          <Dialog.Backdrop />
+          <Dialog.Positioner px="4">
+            <Dialog.Content rounded="xl">
+              <Dialog.Header><Dialog.Title>{t('deleteRuleTitle')}</Dialog.Title></Dialog.Header>
+              <Dialog.Body>
+                <Dialog.Description>
+                  {ruleToDelete?.name && (
+                    <Text as="span" display="block" color="fg" fontWeight="semibold" mb="2" overflowWrap="anywhere">
+                      {ruleToDelete.name}
+                    </Text>
+                  )}
+                  {t('deleteRulePrompt')}
+                </Dialog.Description>
+              </Dialog.Body>
+              <Dialog.Footer gap="2">
+                <Dialog.CloseTrigger asChild position="static">
+                  <Button size="sm" variant="outline" minW="20" data-autofocus>{t('cancel')}</Button>
+                </Dialog.CloseTrigger>
+                <Button size="sm" colorPalette="red" minW="20" disabled={mutationDisabled} onClick={deleteRule}>
+                  {t('confirmDeleteRule')}
+                </Button>
+              </Dialog.Footer>
+            </Dialog.Content>
+          </Dialog.Positioner>
+        </Portal>
+      </Dialog.Root>
       <RuleEditorDrawer
         open={editor !== null}
         busy={pendingAction !== null}

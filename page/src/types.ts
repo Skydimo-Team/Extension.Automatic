@@ -2,6 +2,7 @@ export type BridgeStatus = 'disconnected' | 'connecting' | 'connected'
 
 export interface ScopeRef {
   port: string
+  all_devices?: true
   output_id?: string
   segment_id?: string
 }
@@ -148,9 +149,14 @@ export interface ScopeAction {
 
 export interface ConditionLeaf {
   kind: 'app_running' | 'app_foreground' | 'window_title_contains' | 'media_playing' | 'media_source_app'
+    | 'time_point' | 'time_range' | 'weekday'
   app_name?: unknown
   value?: unknown
   source_app_id?: unknown
+  time?: unknown
+  start?: unknown
+  end?: unknown
+  day?: unknown
   [key: string]: unknown
 }
 
@@ -236,6 +242,7 @@ export interface ActivityEntry {
   kind: string
   title: string
   detail?: string
+  context?: Record<string, unknown>
 }
 
 export interface SaveResultPayload {
@@ -257,6 +264,7 @@ export interface ScopeOption {
   key: string
   label: string
   scope: ScopeRef
+  collapsedOutputId?: string
 }
 
 export type BridgeEvent =
@@ -329,9 +337,9 @@ export function createEmptyRule(): RuleConfig {
   }
 }
 
-export function createEmptyAction(scope?: ScopeRef): ScopeAction {
+export function createEmptyAction(): ScopeAction {
   return {
-    scope: scope ?? { port: '' },
+    scope: { port: '', all_devices: true },
     params: {},
   }
 }

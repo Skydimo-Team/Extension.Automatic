@@ -10,8 +10,8 @@ import {
   Text,
 } from '@chakra-ui/react'
 import type { ReactNode } from 'react'
-import { t } from '../i18n'
-import { conditionText, createCondition, isEditableCondition } from '../config'
+import { currentLocale, t } from '../i18n'
+import { conditionText, conditionTime, createCondition, isEditableCondition } from '../config'
 import type { ConditionGroup, ConditionLeaf } from '../types'
 import { cloneData, createEmptyConditionGroup, isConditionGroup } from '../types'
 
@@ -40,6 +40,59 @@ function SelectField(props: {
   )
 }
 
+const weekdays = [1, 2, 3, 4, 5, 6, 7]
+// January 1, 2024 was a Monday. Use UTC so the labels do not shift with the browser's timezone.
+
+function TimeConditionEditor({ condition, onChange }: {
+  condition: ConditionLeaf
+  onChange: (next: ConditionLeaf) => void
+}) {
+  if (condition.kind === 'weekday') {
+    const day = weekdays.find((value) => value === condition.day)
+    const format = new Intl.DateTimeFormat(currentLocale(), { weekday: 'long', timeZone: 'UTC' })
+    return (
+      <Field.Root invalid={day === undefined}>
+        <Field.Label>{t('weekday')}</Field.Label>
+        <SelectField value={String(day ?? '')} onChange={(value) => onChange({ ...condition, day: Number(value) })}>
+          <option value="" disabled>{t('weekday')}</option>
+          {weekdays.map((value) => (
+            <option key={value} value={value}>{format.format(new Date(Date.UTC(2024, 0, value)))}</option>
+          ))}
+        </SelectField>
+        <Field.ErrorText>{t('invalidConditionHint')}</Field.ErrorText>
+      </Field.Root>
+    )
+  }
+
+  const range = condition.kind === 'time_range'
+  const start = conditionTime(condition.start)
+  const end = conditionTime(condition.end)
+  const equalEndpoints = range && !!start && start === end
+  return (
+    <Stack gap="2">
+      <HStack align="start" gap="3">
+        {(range ? ['start', 'end'] : ['time']).map((field) => {
+          const value = conditionTime(condition[field])
+          return (
+            <Field.Root key={field} invalid={!value || equalEndpoints}>
+              <Field.Label>{t(field === 'start' ? 'timeStart' : field === 'end' ? 'timeEnd' : 'timePoint')}</Field.Label>
+              <Input
+                type="time"
+                value={value}
+                onChange={(event) => onChange({ ...condition, [field]: event.currentTarget.value })}
+              />
+              {!value && <Field.ErrorText>{t('invalidConditionHint')}</Field.ErrorText>}
+            </Field.Root>
+          )
+        })}
+      </HStack>
+      <Text fontSize="sm" color="fg.muted">
+        {t(equalEndpoints ? 'timeRangeEqual' : range ? 'timeRangeHint' : 'timePointHint')}
+      </Text>
+    </Stack>
+  )
+}
+
 function ConditionEditor({ condition, onChange, runningApps }: {
   condition: ConditionLeaf
   onChange: (next: ConditionLeaf) => void
@@ -49,6 +102,7 @@ function ConditionEditor({ condition, onChange, runningApps }: {
     : condition.kind === 'window_title_contains' ? 'value' : 'app_name'
   const text = conditionText(condition[field])
   const isApp = condition.kind === 'app_running' || condition.kind === 'app_foreground'
+  const isTime = condition.kind === 'time_point' || condition.kind === 'time_range' || condition.kind === 'weekday'
   return (
     <>
       <Field.Root>
@@ -64,9 +118,14 @@ function ConditionEditor({ condition, onChange, runningApps }: {
           <option value="window_title_contains">{t('windowTitleContains')}</option>
           <option value="media_playing">{t('mediaPlaying')}</option>
           <option value="media_source_app">{t('mediaSourceApp')}</option>
+          <option value="time_point">{t('timePoint')}</option>
+          <option value="time_range">{t('timeRange')}</option>
+          <option value="weekday">{t('weekday')}</option>
         </SelectField>
       </Field.Root>
-      {condition.kind === 'media_playing' ? (
+      {isTime ? (
+        <TimeConditionEditor condition={condition} onChange={onChange} />
+      ) : condition.kind === 'media_playing' ? (
         <Text fontSize="sm" color="fg.muted">{t('mediaPlayingHint')}</Text>
       ) : (
         <Field.Root invalid={!text.trim()}>

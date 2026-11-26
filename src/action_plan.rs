@@ -1,5 +1,6 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 
 /// The Host owns both temporary state and manual-intervention holds. A plugin
 /// must never infer ownership from equal values or replay unguarded setters.
@@ -8,6 +9,26 @@ pub(super) struct ApplyResult {
     pub applied: Vec<Value>,
     pub skipped: Vec<Value>,
     pub errors: Vec<Value>,
+}
+
+pub(super) fn resolve_devices(actions: &[Value], devices: &Value) -> Vec<Value> {
+    let ports: BTreeSet<_> = devices.as_array().into_iter().flatten()
+        .filter_map(|device| device.get("port")?.as_str())
+        .filter(|port| !port.is_empty())
+        .collect();
+    let mut resolved = Vec::new();
+    for action in actions {
+        if action["scope"]["all_devices"] != Value::Bool(true) {
+            resolved.push(action.clone());
+            continue;
+        }
+        for port in &ports {
+            let mut concrete = action.clone();
+            concrete["scope"] = json!({ "port": port });
+            resolved.push(concrete);
+        }
+    }
+    resolved
 }
 
 pub(super) fn reconcile_with(
@@ -36,6 +57,27 @@ mod tests {
     use super::*;
 
     fn success() -> Value { json!({ "applied": [], "skipped": [], "errors": [] }) }
+
+    #[test]
+    fn all_devices_is_resolved_against_current_device_ports_in_action_order() {
+        let all = json!({ "scope": { "port": "", "all_devices": true },
+            "effectId": "SingleColor", "params": { "color": "#FFA060" } });
+        let override_action = json!({ "scope": { "port": "b", "output_id": "strip" }, "brightness": 30 });
+        let config = super::super::normalize_config(json!({ "baseline": { "actions": [all] } }));
+        assert_eq!(config["baseline"]["actions"][0]["scope"], all["scope"]);
+        let actions = [all, override_action.clone()];
+        let resolved = resolve_devices(&actions, &json!([
+            { "port": "b" }, { "port": "a" }, { "port": "a" }, { "port": "" }, {}
+        ]));
+        assert_eq!(resolved.len(), 3);
+        assert_eq!(resolved[0]["scope"], json!({ "port": "a" }));
+        assert_eq!(resolved[1]["scope"], json!({ "port": "b" }));
+        assert_eq!(resolved[0]["params"]["color"], "#FFA060");
+        assert_eq!(resolved[2], override_action);
+        assert_eq!(resolve_devices(&actions[..1], &json!([])), Vec::<Value>::new());
+        let added = resolve_devices(&actions[..1], &json!([{ "port": "c" }]));
+        assert_eq!(added[0]["scope"], json!({ "port": "c" }));
+    }
 
     #[test]
     fn complete_plan_is_one_guarded_host_call_without_client_owned_identity() {

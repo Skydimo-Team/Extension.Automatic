@@ -1,5 +1,9 @@
 use super::*;
 
+fn matches_group(group: &Value, snapshot: &Value) -> bool {
+    super::matches_group(group, snapshot, NaiveDateTime::default())
+}
+
 fn known_snapshot() -> Value {
     json!({
         "process": { "apps": [{ "name": "game.exe" }] },
@@ -34,6 +38,12 @@ fn unknown_and_invalid_conditions_survive_save_and_block_entire_nested_rule() {
         json!({ "kind": "window_title_contains", "value": false }),
         json!({ "kind": "window_title_contains", "value": {} }),
         json!({ "kind": "media_source_app", "source_app_id": null }),
+        json!({ "kind": "time_point", "time": "24:00" }),
+        json!({ "kind": "time_point", "time": "9:00" }),
+        json!({ "kind": "time_range", "start": "22:00", "end": "22:00" }),
+        json!({ "kind": "time_range", "start": "22:00" }),
+        json!({ "kind": "weekday", "day": 0 }),
+        json!({ "kind": "weekday", "day": 8 }),
         json!({ "logic": "or" }),
         json!({ "logic": "xor", "items": [] }),
         json!({ "logic": "and", "items": "invalid" }),
@@ -55,6 +65,55 @@ fn unknown_and_invalid_conditions_survive_save_and_block_entire_nested_rule() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn scheduled_rules_switch_at_local_boundaries_and_keep_list_priority() {
+    let config = normalize_config(json!({ "rules": [
+        { "id": "screen", "conditions": { "items": [
+            { "kind": "time_range", "start": "22:00", "end": "10:00" }
+        ] }, "actions": [{ "scope": { "port": "lamp" }, "effectId": "ScreenMirror" }] },
+        { "id": "single", "conditions": { "items": [
+            { "kind": "time_range", "start": "10:00", "end": "23:00" }
+        ] }, "actions": [{ "scope": { "port": "lamp" }, "effectId": "SingleColor",
+                          "params": { "color": "#FFA060" } }] }
+    ] }));
+    let snapshot = known_snapshot();
+    for (date, expected) in [
+        ("2026-11-26 21:59:59", &["single"] as &[&str]),
+        ("2026-11-26 22:00:00", &["screen", "single"]),
+        ("2026-11-26 23:00:00", &["screen"]),
+        ("2026-11-27 00:00:00", &["screen"]),
+        ("2026-11-27 09:59:59", &["screen"]),
+        ("2026-11-27 10:00:00", &["single"]),
+    ] {
+        let now = NaiveDateTime::parse_from_str(date, "%Y-%m-%d %H:%M:%S").unwrap();
+        let (candidates, _) = sorted_candidates(&config, &snapshot, now);
+        let ids: Vec<_> = candidates.iter().map(|(_, rule)| rule["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, expected, "{date}");
+        if ids.first() == Some(&"single") {
+            assert_eq!(candidates[0].1["actions"][0]["params"]["color"], "#FFA060");
+        }
+    }
+}
+
+#[test]
+fn time_point_and_weekday_can_be_combined_and_round_trip() {
+    let group = json!({ "logic": "and", "negated": false, "items": [
+        { "kind": "time_point", "time": "22:00" },
+        { "kind": "weekday", "day": 7 }
+    ] });
+    assert_eq!(restored_conditions(group.clone()), group);
+    for (date, expected) in [
+        ("2026-11-29 21:59:59", false),
+        ("2026-11-29 22:00:00", true),
+        ("2026-11-29 22:00:59", true),
+        ("2026-11-29 22:01:00", false),
+        ("2026-11-30 22:00:00", false),
+    ] {
+        let now = NaiveDateTime::parse_from_str(date, "%Y-%m-%d %H:%M:%S").unwrap();
+        assert_eq!(super::matches_group(&group, &known_snapshot(), now), expected);
     }
 }
 

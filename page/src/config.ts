@@ -6,10 +6,14 @@ export function isEditableCondition(input: unknown): input is ConditionLeaf {
   const kind = (input as Record<string, unknown>).kind
   return kind === 'app_running' || kind === 'app_foreground'
     || kind === 'window_title_contains' || kind === 'media_playing' || kind === 'media_source_app'
+    || kind === 'time_point' || kind === 'time_range' || kind === 'weekday'
 }
 
 export function createCondition(kind: ConditionLeaf['kind']): ConditionLeaf {
   switch (kind) {
+    case 'time_point': return { kind, time: '22:00' }
+    case 'time_range': return { kind, start: '22:00', end: '10:00' }
+    case 'weekday': return { kind, day: 1 }
     case 'media_playing': return { kind }
     case 'media_source_app': return { kind, source_app_id: '' }
     case 'window_title_contains': return { kind, value: '' }
@@ -19,6 +23,11 @@ export function createCondition(kind: ConditionLeaf['kind']): ConditionLeaf {
 
 export function conditionText(value: unknown): string {
   return typeof value === 'string' ? value : ''
+}
+
+export function conditionTime(value: unknown): string {
+  const text = conditionText(value)
+  return /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(text) && text.length === 5 ? text : ''
 }
 
 export function normalizeConditionGroup(input: unknown): ConditionGroup {

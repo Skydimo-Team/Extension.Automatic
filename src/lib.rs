@@ -10,10 +10,12 @@ use std::sync::{
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use chrono::{Local, NaiveDateTime};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 mod media;
+mod time_condition;
 mod action_plan;
 use action_plan::ApplyResult;
 
@@ -479,7 +481,7 @@ impl RuntimeState {
         }
     }
 
-    fn push_activity(&mut self, kind: &str, title: &str, detail: impl Into<Option<String>>) {
+    fn push_activity(&mut self, kind: &str, title: &str, detail: impl Into<Option<String>>, context: Value) {
         self.activity_counter = self.activity_counter.saturating_add(1);
         let id = format!("{}-{:03}", unix_secs(), self.activity_counter);
         let mut entry = Map::new();
@@ -489,6 +491,9 @@ impl RuntimeState {
         entry.insert("title".into(), Value::String(title.to_string()));
         if let Some(detail) = detail.into() {
             entry.insert("detail".into(), Value::String(detail));
+        }
+        if !context.is_null() {
+            entry.insert("context".into(), context);
         }
         self.activity.insert(0, Value::Object(entry));
         if self.activity.len() > MAX_ACTIVITY_ENTRIES {
@@ -561,7 +566,7 @@ impl AutomaticExtension {
                         .and_then(Value::as_array)
                         .map(Vec::len)
                         .unwrap_or(0);
-                    state.push_activity("config", "Config loaded", Some(format!("{count} rules")));
+                    state.push_activity("config", "Config loaded", Some(format!("{count} rules")), json!({ "count": count }));
                 }
                 Err(err) => emit_error_locked(&self.host, &mut state, "load_config", &err),
             }
@@ -785,9 +790,15 @@ fn save_config_locked(host: &HostBridge, state: &mut RuntimeState, config: Value
                 "reorder_rules" => "Rules reordered",
                 _ => "Config saved",
             };
-            state.push_activity("config", title, Some(detail));
+            state.push_activity("config", title, Some(detail), json!({
+                "count": rule_count, "enabled": state.config["enabled"],
+            }));
+            let config_activity = state.activity_counter;
             emit_snapshot_locked(host, state);
             recompute_and_emit_locked(host, state, action);
+            if state.activity_counter == config_activity {
+                emit_activity_locked(host, state);
+            }
             host.emit_page("save_result", with_request_id(json!({
                 "action": action, "ok": true, "config": state.config,
             }), request_id));
@@ -823,6 +834,7 @@ fn monitor_loop(host: HostBridge, state: Arc<Mutex<RuntimeState>>, stop: Arc<Ato
                 "process",
                 "Process state changed",
                 Some(format!("{} changes, {} running", changes.len(), running_count)),
+                json!({ "changes": changes.len(), "running": running_count }),
             );
             process_changed = true;
         }
@@ -835,9 +847,10 @@ fn monitor_loop(host: HostBridge, state: Arc<Mutex<RuntimeState>>, stop: Arc<Ato
                 "Focus state changed",
                 Some(format!(
                     "{} | {}",
-                    current.app_name.unwrap_or_else(|| "unknown".to_string()),
-                    current.window_title.unwrap_or_else(|| "no title".to_string())
+                    current.app_name.as_deref().unwrap_or("unknown"),
+                    current.window_title.as_deref().unwrap_or("no title")
                 )),
+                json!({ "app": current.app_name, "window": current.window_title }),
             );
             focus_changed = true;
         }
@@ -926,7 +939,7 @@ fn with_request_id(mut payload: Value, request_id: Option<&str>) -> Value {
 }
 
 fn emit_request_error_locked(host: &HostBridge, state: &mut RuntimeState, action: &str, message: &str, request_id: Option<&str>) {
-    state.push_activity("error", action, Some(message.to_string()));
+    state.push_activity("error", action, Some(message.to_string()), Value::Null);
     host.emit_page(
         "error",
         with_request_id(json!({
@@ -963,7 +976,7 @@ fn recompute_and_emit_locked(host: &HostBridge, state: &mut RuntimeState, reason
 fn recompute_locked(host: &HostBridge, state: &mut RuntimeState, reason: &str) -> ApplyResult {
     let config = state.config.clone();
     let snapshot = state.system_state_json();
-    let (candidates, mut rule_rows) = sorted_candidates(&config, &snapshot);
+    let (candidates, mut rule_rows) = sorted_candidates(&config, &snapshot, Local::now().naive_local());
     let active_rule = candidates.first().map(|(_, rule)| rule.clone());
     let baseline_actions = config
         .get("baseline")
@@ -1087,17 +1100,22 @@ fn recompute_locked(host: &HostBridge, state: &mut RuntimeState, reason: &str) -
             }
             _ => format!("No rule matched after {reason}"),
         };
-        state.push_activity("scheduler", "Scheduler recomputed", Some(detail));
+        state.push_activity("scheduler", "Scheduler recomputed", Some(detail), json!({
+            "source": state.scheduler["activeSource"],
+            "name": state.scheduler["activeName"],
+            "enabled": state.scheduler["enabled"],
+        }));
         if held > 0 {
             state.push_activity("scheduler", "Automation yielded control",
-                Some(format!("{held} action(s) held; selected plan was not fully applied")));
+                Some(format!("{held} action(s) held; selected plan was not fully applied")),
+                json!({ "count": held }));
         }
     }
 
     if state.previous_summary.as_deref() != Some(summary.as_str()) {
         for error in &apply_result.errors {
             if let Some(message) = error.get("message").and_then(Value::as_str) {
-                state.push_activity("error", "Action apply failed", Some(message.to_string()));
+                state.push_activity("error", "Action apply failed", Some(message.to_string()), Value::Null);
             }
         }
     }
@@ -1106,7 +1124,7 @@ fn recompute_locked(host: &HostBridge, state: &mut RuntimeState, reason: &str) -
     apply_result
 }
 
-fn sorted_candidates(config: &Value, snapshot: &Value) -> (Vec<(usize, Value)>, Vec<Value>) {
+fn sorted_candidates(config: &Value, snapshot: &Value, now: NaiveDateTime) -> (Vec<(usize, Value)>, Vec<Value>) {
     let mut candidates = Vec::new();
     let mut rule_rows = Vec::new();
     let rules = config
@@ -1117,7 +1135,7 @@ fn sorted_candidates(config: &Value, snapshot: &Value) -> (Vec<(usize, Value)>, 
 
     for (index, rule) in rules.iter().enumerate() {
         let enabled = rule.get("enabled") != Some(&Value::Bool(false));
-        let matched = enabled && matches_group(rule.get("conditions").unwrap_or(&Value::Null), snapshot);
+        let matched = enabled && matches_group(rule.get("conditions").unwrap_or(&Value::Null), snapshot, now);
         rule_rows.push(json!({
             "id": rule.get("id").and_then(Value::as_str).unwrap_or_default(),
             "name": rule.get("name").and_then(Value::as_str).unwrap_or_default(),
@@ -1141,13 +1159,14 @@ fn apply_actions(
     actions: &[Value],
 ) -> ApplyResult {
     let resume_manual = std::mem::take(&mut state.resume_manual);
-    action_plan::reconcile_with(plan_key, actions, resume_manual, |method, request| host.call_json(method, request))
+    let concrete = action_plan::resolve_devices(actions, &state.devices);
+    action_plan::reconcile_with(plan_key, &concrete, resume_manual, |method, request| host.call_json(method, request))
 }
 
-fn matches_group(group: &Value, snapshot: &Value) -> bool {
+fn matches_group(group: &Value, snapshot: &Value, now: NaiveDateTime) -> bool {
     conditions_valid(group)
         && media::conditions_available(group, snapshot)
-        && matches_available_group(group, snapshot)
+        && matches_available_group(group, snapshot, now)
 }
 
 fn is_condition_group(value: &Value) -> bool {
@@ -1175,13 +1194,13 @@ fn conditions_valid(group: &Value) -> bool {
                 Some("window_title_contains") => normalize_condition_text(condition.get("value")).is_some(),
                 Some("media_playing") => true,
                 Some("media_source_app") => media::normalize_source_app_id(condition.get("source_app_id")).is_some(),
-                _ => false,
+                _ => time_condition::Condition::parse(condition).is_some(),
             }
         })
     })
 }
 
-fn matches_available_group(group: &Value, snapshot: &Value) -> bool {
+fn matches_available_group(group: &Value, snapshot: &Value, now: NaiveDateTime) -> bool {
     let Some(group) = group.as_object() else {
         return false;
     };
@@ -1202,9 +1221,9 @@ fn matches_available_group(group: &Value, snapshot: &Value) -> bool {
 
     for item in items {
         let matched = if is_condition_group(&item) {
-            matches_available_group(&item, snapshot)
+            matches_available_group(&item, snapshot, now)
         } else {
-            matches_condition(&item, snapshot)
+            matches_condition(&item, snapshot, now)
         };
         if logic == "and" && !matched {
             result = false;
@@ -1223,7 +1242,7 @@ fn matches_available_group(group: &Value, snapshot: &Value) -> bool {
     }
 }
 
-fn matches_condition(condition: &Value, snapshot: &Value) -> bool {
+fn matches_condition(condition: &Value, snapshot: &Value, now: NaiveDateTime) -> bool {
     let Some(kind) = condition.get("kind").and_then(Value::as_str) else {
         return false;
     };
@@ -1265,7 +1284,7 @@ fn matches_condition(condition: &Value, snapshot: &Value) -> bool {
                 .and_then(|title| normalize_name(Some(title)))
                 .is_some_and(|title| title.contains(value))
         }
-        _ => false,
+        _ => time_condition::Condition::parse(condition).is_some_and(|condition| condition.matches(now)),
     }
 }
 
@@ -1422,7 +1441,12 @@ fn normalize_actions(actions: Option<&Value>) -> Value {
 
 fn normalize_action(action: &Value) -> Option<Value> {
     let object = action.as_object()?;
-    let scope = object.get("scope").and_then(scope_from_any)?;
+    let scope = object.get("scope")?;
+    let scope = if scope.get("all_devices") == Some(&Value::Bool(true)) {
+        json!({ "port": "", "all_devices": true })
+    } else {
+        scope_from_any(scope)?
+    };
     let mut row = Map::new();
     row.insert("scope".into(), scope);
     if let Some(effect_id) = trim_string_value(

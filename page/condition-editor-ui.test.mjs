@@ -171,6 +171,21 @@ test('actual condition editor preserves opaque data and supports media inputs wi
           t.diagnostic(`${colorScheme} ${width}px contrast: error ${errorContrast.toFixed(2)}:1; media hints ${mediaContrast.toFixed(2)}:1`)
           assert.ok(errorContrast >= 4.5, `Error text requires 4.5:1, received ${errorContrast.toFixed(2)}:1`)
           assert.ok(mediaContrast >= 4.5, `Media hints require 4.5:1, received ${mediaContrast.toFixed(2)}:1`)
+          await kinds.last().selectOption('time_point')
+          await page.getByLabel('Time point', { exact: true }).fill('23:15')
+          assert.deepEqual((await page.evaluate(() => window.fixtureCurrent)).items.at(-1),
+            { kind: 'time_point', time: '23:15' })
+          await kinds.last().selectOption('time_range')
+          await page.getByLabel('Start time', { exact: true }).fill('10:00')
+          await page.getByText('Choose different start and end times.').waitFor()
+          await page.getByLabel('End time', { exact: true }).fill('23:00')
+          assert.deepEqual((await page.evaluate(() => window.fixtureCurrent)).items.at(-1),
+            { kind: 'time_range', start: '10:00', end: '23:00' })
+          assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth), true)
+          await kinds.last().selectOption('weekday')
+          await page.getByRole('combobox', { name: 'Day of the week', exact: true }).selectOption({ label: 'Sunday' })
+          assert.deepEqual((await page.evaluate(() => window.fixtureCurrent)).items.at(-1),
+            { kind: 'weekday', day: 7 })
           if (screenshotDir) await page.screenshot({ path: path.join(screenshotDir, `${colorScheme}-${width}.png`), fullPage: true })
         })
       }

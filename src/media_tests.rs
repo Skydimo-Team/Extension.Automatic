@@ -1,5 +1,9 @@
 use super::*;
 
+fn matches_group(group: &Value, snapshot: &Value) -> bool {
+    super::matches_group(group, snapshot, NaiveDateTime::default())
+}
+
 fn playing_group() -> Value {
     json!({ "logic": "and", "negated": false, "items": [{ "kind": "media_playing" }] })
 }
@@ -150,11 +154,11 @@ fn legacy_rules_keep_matching_without_media_and_candidate_order_is_unchanged() {
         "process": { "apps": [{ "name": "game.exe" }] },
         "focus": { "current": { "app_name": "game.exe", "window_title": "LEVEL 1" } },
     });
-    let (candidates, _) = sorted_candidates(&config, &snapshot);
+    let (candidates, _) = sorted_candidates(&config, &snapshot, NaiveDateTime::default());
     assert_eq!(candidates.len(), 1);
     assert_eq!(candidates[0].1["id"], "legacy");
     snapshot["media"] = json!(media::MediaSnapshot::from_host(&json!({ "playback_status": "playing" }), true));
-    let (candidates, _) = sorted_candidates(&config, &snapshot);
+    let (candidates, _) = sorted_candidates(&config, &snapshot, NaiveDateTime::default());
     assert_eq!(candidates.len(), 2);
     assert_eq!(candidates[0].1["id"], "legacy");
     assert_eq!(candidates[1].1["id"], "media");

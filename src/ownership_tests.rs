@@ -74,6 +74,22 @@ fn successful_enable_edit_resumes_once_but_recompute_and_saves_do_not() {
 }
 
 #[test]
+fn deleting_a_disabled_rule_publishes_activity_even_when_the_plan_is_unchanged() {
+    let mut fake = FakeHost::default();
+    let host = fake.bridge();
+    let mut state = RuntimeState::new();
+    state.data_dir = test_directory();
+    state.config = normalize_config(json!({ "rules": [{ "id": "disabled", "enabled": false }] }));
+    recompute_locked(&host, &mut state, "bootstrap");
+    save_config_locked(&host, &mut state, empty_config(), "delete_rule", Some("delete-disabled"));
+    let activity: Vec<_> = fake.requests("page_emit").into_iter()
+        .filter(|message| message["type"] == "activity").collect();
+    assert_eq!(activity.len(), 1);
+    assert_eq!(activity[0]["data"][0]["title"], "Rule deleted");
+    std::fs::remove_dir_all(state.data_dir).unwrap();
+}
+
+#[test]
 fn failed_save_keeps_previous_config_and_never_resumes_or_reconciles() {
     let mut fake = FakeHost::default();
     let host = fake.bridge();
