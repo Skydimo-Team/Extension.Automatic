@@ -12,9 +12,10 @@ import {
   Stack,
   Text,
 } from '@chakra-ui/react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { t } from '../i18n'
 import type {
+  AudioSource,
   RuleConfig,
   ScopeAction,
   ScopeOption,
@@ -36,6 +37,8 @@ interface Props {
   onReload?: () => void
   editor: EditorState | null
   effects: EffectInfo[]
+  audioDevices: AudioSource[]
+  requestAudioDevices?: () => void
   scopeOptions: ScopeOption[]
   runningApps: string[]
   onClose: () => void
@@ -50,6 +53,14 @@ function DrawerEditorContent(props: Props & { editor: EditorState }) {
   const [baselineDraft, setBaselineDraft] = useState<ScopeAction[]>(
     props.editor.kind === 'baseline' ? cloneData(props.editor.actions) : [],
   )
+
+  const { effects, requestAudioDevices } = props
+  const needsAudio = (ruleDraft?.actions ?? baselineDraft).some(action =>
+    effects.some(effect => effect.id === action.effectId && effect.permissions?.includes('audio:capture')),
+  )
+  useEffect(() => {
+    if (needsAudio) requestAudioDevices?.()
+  }, [needsAudio, requestAudioDevices])
 
   const title = props.editor.kind === 'baseline'
     ? t('baselineDrawerTitle')
@@ -86,6 +97,7 @@ function DrawerEditorContent(props: Props & { editor: EditorState }) {
             <ActionEditor
               actions={baselineDraft}
               effects={props.effects}
+              audioDevices={props.audioDevices}
               scopeOptions={props.scopeOptions}
               onChange={setBaselineDraft}
             />
@@ -142,6 +154,7 @@ function DrawerEditorContent(props: Props & { editor: EditorState }) {
               <ActionEditor
                 actions={ruleDraft.actions}
                 effects={props.effects}
+                audioDevices={props.audioDevices}
                 scopeOptions={props.scopeOptions}
                 onChange={(actions) =>
                   setRuleDraft({

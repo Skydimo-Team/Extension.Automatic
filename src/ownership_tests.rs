@@ -1,5 +1,38 @@
 use super::*;
 
+#[test]
+fn malformed_optional_audio_source_keeps_the_action_and_other_fields() {
+    for bad in [Value::Null, json!({"index": -1, "kind": "Input", "name": "Mic"}),
+        json!({"index": 4, "kind": "invalid", "name": "Speakers"}), json!({"kind":"Output"})]
+    {
+        let original = json!({"scope": {"port": "a"}, "effectId": "AudioSync",
+            "params": {"rate": 3}, "brightness": 44, "audioSource": bad});
+        let actions = normalize_actions(Some(&json!([original])));
+        assert_eq!(actions[0]["effectId"], "AudioSync");
+        assert_eq!(actions[0]["brightness"], 44);
+        assert_eq!(actions[0]["params"]["rate"], 3);
+        assert!(actions[0].get("audioSource").is_none());
+    }
+}
+
+#[test]
+fn audio_source_round_trips_in_rules_and_baseline_and_expands_to_all_devices() {
+    let source = json!({ "index": u32::MAX, "kind": "Output", "name": "Default Output" });
+    let action = json!({ "scope": { "all_devices": true }, "effectId": "AudioSync", "audioSource": source });
+    let config = normalize_config(json!({
+        "baseline": { "actions": [action] },
+        "rules": [{ "id": "time", "actions": [action] }]
+    }));
+    let saved = normalize_config(config);
+    assert_eq!(saved["rules"][0]["actions"][0]["audioSource"], source);
+    let devices = json!([{ "port": "b" }, { "port": "a" }]);
+    let rows = action_plan::resolve_devices(saved["baseline"]["actions"].as_array().unwrap(), &devices);
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|action| action["audioSource"] == source));
+    let old = normalize_action(&json!({ "scope": { "port": "a" }, "effectId": "AudioSync" })).unwrap();
+    assert!(old.get("audioSource").is_none());
+}
+
 #[derive(Default)]
 struct FakeHost {
     requests: Mutex<Vec<(String, Value)>>,
@@ -125,7 +158,7 @@ fn partial_startup_stop_releases_once_even_with_poisoned_state() {
     extension.stop();
     let calls = fake.requests("reconcile_automation");
     assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0], json!({ "plan_key": null, "actions": [], "resume_manual": false }));
+    assert_eq!(calls[0], json!({ "plan_key": null, "actions": [], "resume_manual": false, "apply_once": true }));
 }
 
 #[test]

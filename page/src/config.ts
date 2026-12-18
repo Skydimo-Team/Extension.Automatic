@@ -56,6 +56,7 @@ export function normalizeActions(actions: unknown): ScopeAction[] {
           value.scope && typeof value.scope === 'object' && typeof value.scope.port === 'string'
             ? value.scope : { port: '' },
         effectId: typeof value.effectId === 'string' ? value.effectId : undefined,
+        audioSource: value.effectId ? value.audioSource : undefined,
         params:
           value.params && typeof value.params === 'object' && !Array.isArray(value.params)
             ? value.params : {},

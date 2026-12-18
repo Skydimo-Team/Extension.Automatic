@@ -2,33 +2,28 @@
 
 This Windows native extension evaluates application/window and media-session
 conditions, then applies the first matching rule in the configured list. Existing
-rule order and baseline selection are unchanged. Temporary lighting now uses the
-Core-owned automation overlay described below instead of unguarded scope writes.
+rule order and baseline selection are unchanged. Core applies each trigger once.
 
-## Manual control and temporary ownership
+## Rule triggers and manual control
 
 The Native extension submits each selected plan with one Host
 `reconcile_automation` request. Core, not the plugin's action cache or value
 comparison, decides which devices it may control. The request carries
-`plan_key`, `actions` and `resume_manual`; plugin identity and runtime generation
+`plan_key`, `actions`, `apply_once: true` and `resume_manual`. Plugin identity and runtime generation
 come from the Host and cannot be supplied by the request.
 
-- Automation is a temporary runtime overlay; it does not write its effect,
-  parameters, power, pause or brightness into the user's saved base configuration.
-  Scope inheritance remains part of that base. Finishing a rule, removing its
-  actions, disabling automation or stopping the plugin releases its owned overlay
-  instead of restoring an old copied device configuration.
-- A manual base-configuration change, including a same-value write, invalidates
-  the overlay. Calibration/preview has priority. The resulting device hold is
-  retained by Core across rule changes, ordinary recompute and plugin reload, so
-  automation cannot immediately take back control.
-- To resume after manual intervention, explicitly turn automation off and on in
-  its page. Only a successfully saved `enabled: false` → `enabled: true` edit sends
-  `resume_manual: true`, once. Startup, ordinary saves and the Recompute button do
-  not clear a hold. A still-busy device cannot be taken over by this action.
-- Core checks ownership at device granularity. A base change outside the current
-  action's field can conservatively yield the whole device; preserving manual
-  intent is preferred to guessing which inherited scope is still safe.
+- A trigger takes precedence over prior manual settings, including manual power
+  off when the rule selects an effect. Core validates the actions for each device
+  together, checks the runner, saves the candidate and makes it current.
+- A manual change during a rule takes precedence on that device for the rest of
+  this occurrence. Recompute and renaming the rule leave it alone. A new match,
+  a different selected rule, a changed device action or the fallback can apply
+  again. Switching automation off and on also starts a new occurrence.
+- With no fallback action, the device keeps its last settings when the rule
+  ends. Disabling automation or unloading the plugin releases the trigger
+  signature without undoing successful actions.
+- Calibration, preview, linked control, exclusive locks, offline modes and
+  controller conflicts still block automation. Triggering cannot bypass them.
 - This version requires a matching Core with the guarded Host method. Missing or
   malformed Host support is an error, never a fallback to the previous unguarded
   setters. Core is also responsible for generation-safe cleanup after plugin
@@ -36,8 +31,8 @@ come from the Host and cannot be supplied by the request.
 
 The existing one-second monitor loop reconciles the plan even if application and
 media inputs have not changed. This renews Core's short-lived lease and picks up
-ownership changes; unchanged actions remain a Host-side no-op. A stalled/crashed
-plugin cannot retain an overlay indefinitely. Repeated unchanged failures update
+ownership changes. Unchanged actions do not restart effects or save again.
+Repeated unchanged failures update
 the scheduler state without creating a new error notification/activity each tick.
 
 `scheduler_state.activeSource`, `activeRuleId` and `activeActions` describe the
@@ -48,14 +43,8 @@ mean control was yielded. Unknown reasons must remain visible as a generic skip.
 `lastErrors` reports failed actions separately. Hardware acknowledgement is not
 implied by either the plan selection or a Host configuration result.
 
-The main device UI keeps selected/stored values on the base configuration while
-its effective mode, parameters, brightness and power reflect a live overlay.
-Screen/audio source queries use its effective inheritance without rewriting the
-stored selection. If an automated effect differs from the base effect, a manual
-parameter edit or reset first yields control and rejects that request; select the
-desired effect again before retrying. This avoids applying a displayed effect's
-parameters to a different saved effect. It does not implicitly adopt the entire
-automation plan as permanent user settings.
+Manual edits use the current effect, parameters and sources. Core continues to
+support temporary overlays for clients that omit `apply_once`.
 
 Page mutation requests may include a nonempty `requestId` string up to 128 bytes.
 The matching `save_result` or request `error` echoes that ID; background errors

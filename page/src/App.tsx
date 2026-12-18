@@ -27,6 +27,7 @@ import { activityCopy, formatTimestamp } from './activity'
 import { RuleEditorDrawer, type EditorState } from './components/RuleEditorDrawer'
 import { SchedulerFeedback } from './components/SchedulerFeedback'
 import type {
+  AudioSource,
   ActivityEntry,
   BridgeEvent,
   BridgeStatus,
@@ -297,6 +298,8 @@ function StatCard({ title, value, desc }: { title: string; value: string; desc: 
   )
 }
 
+const requestAudioDevices = () => bridge.send('audio_devices')
+
 function App() {
   useLocale()
   const [snapshot, setSnapshot] = useState(EMPTY_SNAPSHOT)
@@ -305,6 +308,7 @@ function App() {
   const [activity, setActivity] = useState<ActivityEntry[]>([])
   const [status, setStatus] = useState<BridgeStatus>('disconnected')
   const [editor, setEditor] = useState<EditorState | null>(null)
+  const [audioDevices, setAudioDevices] = useState<AudioSource[]>([])
   const [ruleToDelete, setRuleToDelete] = useState<RuleConfig | null>(null)
   const [flash, setFlash] = useState<{ kind: 'error' | 'success'; text: string } | null>(null)
   const [snapshotReady, setSnapshotReady] = useState(false)
@@ -323,6 +327,10 @@ function App() {
 
   const handleEvent = useEffectEvent((event: BridgeEvent) => {
     startTransition(() => {
+      if (event.type === 'audio_devices') {
+        setAudioDevices(event.data)
+        return
+      }
       if (event.type === 'snapshot') {
         if (!isConfigSnapshot(event.data.config)) {
           setSnapshotReady(false)
@@ -855,6 +863,8 @@ function App() {
         onReload={needsReconnect ? () => { bridge.disconnect(); bridge.connect() } : undefined}
         editor={editor}
         effects={snapshot.effects}
+        audioDevices={audioDevices}
+        requestAudioDevices={status === 'connected' ? requestAudioDevices : undefined}
         scopeOptions={scopeOptions}
         runningApps={runningApps}
         onClose={() => setEditor(null)}

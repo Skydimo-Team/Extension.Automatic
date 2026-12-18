@@ -118,6 +118,64 @@ test('isolated actual Automatic page: ownership feedback and correlated, lossles
     action: request.type, requestId: request.requestId, ok, config: request.config ?? config, ...extra,
   })
   try {
+    await t.test('a non-audio rule requests devices only after selecting an audio effect', async () => {
+      const action = { scope: { port: 'a' }, effectId: 'steady', params: {} }
+      const initial = {
+        config: { enabled: false, baseline: { actions: [action] }, rules: [] },
+        devices: [{ port: 'a', name: 'A', outputs: [] }],
+        effects: [
+          { id: 'beat', name: 'Beat', permissions: ['audio:capture'], params: [] },
+          { id: 'steady', name: 'Steady', permissions: [], params: [] },
+        ],
+      }
+      const instance = await open({ locale: 'zh-CN', initial })
+      const { page } = instance
+      const enumerations = () => page.evaluate(() => window.fixtureRequests.filter(row => row.type === 'audio_devices').length)
+      try {
+        await page.getByRole('button', { name: '编辑', exact: true }).click()
+        const effect = page.locator('select').filter({ has: page.locator('option[value="steady"]') })
+        await expect(effect).toHaveValue('steady')
+        assert.equal(await enumerations(), 0)
+        await effect.selectOption('beat')
+        await expect.poll(enumerations).toBe(1)
+        await emit(page, 'audio_devices', [{ index: 7, kind: 'Input', name: 'USB sound' }])
+        const source = page.locator('select').filter({ has: page.locator('option', { hasText: 'USB sound' }) })
+        await source.selectOption({ label: '输入 · USB sound' })
+        assert.equal(await enumerations(), 1)
+      } finally { await instance.close() }
+    })
+
+    await t.test('audio actions keep named inputs, distinguish output defaults and preserve missing endpoints', async () => {
+      const mic = { index: 5, kind: 'Input', name: 'USB sound' }
+      const output = { index: 2, kind: 'Output', name: mic.name }
+      const system = { index: 0xffffffff, kind: 'Output', name: 'System' }
+      const action = { scope: { port: 'a' }, effectId: 'beat', params: {}, audioSource: mic }
+      const initial = {
+        config: { enabled: false, baseline: { actions: [action] }, rules: [] },
+        devices: [{ port: 'a', name: 'A', outputs: [] }],
+        effects: [
+          { id: 'beat', name: 'Beat', permissions: ['audio:capture'], params: [] },
+          { id: 'steady', name: 'Steady', permissions: [], params: [] },
+        ],
+      }
+      const instance = await open({ locale: 'zh-CN', initial })
+      const { page } = instance
+      try {
+        await page.getByRole('button', { name: '编辑', exact: true }).click()
+        const source = page.locator('select').filter({ has: page.locator('option', { hasText: 'USB sound' }) })
+        await expect.poll(() => page.evaluate(() => window.fixtureRequests.filter(row => row.type === 'audio_devices').length)).toBe(1)
+        await emit(page, 'audio_devices', [system, output])
+        await expect(source).toHaveValue('missing')
+        await emit(page, 'audio_devices', [system, output, { ...mic, index: 8 }])
+        await expect(source).toHaveValue(JSON.stringify(['Input', mic.name, 8]))
+        await source.selectOption({ label: '系统默认输出' })
+        await source.selectOption({ label: '输入 · USB sound' })
+        await page.getByRole('button', { name: '保存', exact: true }).click()
+        const request = (await mutations(page))[0]
+        assert.deepEqual(request.config.baseline.actions[0].audioSource, { ...mic, index: 8 })
+      } finally { await instance.close() }
+    })
+
     await t.test('Chinese timeline, single-output scopes, all devices and rule deletion', async () => {
       const devices = ['A', 'B', 'C'].map(name => ({
         port: name.toLowerCase(), name, outputs: [{ id: 'out1', name: 'Output 1',
@@ -281,7 +339,8 @@ test('isolated actual Automatic page: ownership feedback and correlated, lossles
               .map(reason => ({ scope: { port: `synthetic-${reason}` }, reason })),
           })
           const notice = page.getByRole('status').filter({ hasText: locale === 'en-US' ? 'Plan and control status' : '计划与控制状态' })
-          await expect(notice.getByText(locale === 'en-US' ? 'synthetic-manual_override — Manual control has priority' : 'synthetic-manual_override — 手动控制优先', { exact: true })).toBeVisible()
+          await expect(notice.getByText(locale === 'en-US' ? 'synthetic-manual_override — Manual control until the next trigger' : 'synthetic-manual_override — 手动控制中，等待下次触发', { exact: true })).toBeVisible()
+          await expect(notice.getByText(locale === 'en-US' ? /Without a fallback/ : /若没有兜底动作/)).toBeVisible()
           assert.equal(await notice.getByText(/synthetic-/).count(), 7, 'unchanged is not displayed as yielding control')
           assert.doesNotMatch(await page.locator('body').innerText(), /PRIVATE_SENTINEL|synthetic-unchanged/)
           await expect(page.getByText(locale === 'en-US' ? 'Selected plan' : '已选计划', { exact: true })).toBeVisible()

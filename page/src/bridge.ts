@@ -236,6 +236,8 @@ class ExtensionBridge {
       let normalizedEvent: BridgeEvent | null = null
       if (data.type === 'snapshot') {
         normalizedEvent = { type: 'snapshot', data: normalizeSnapshot(data.data) }
+      } else if (data.type === 'audio_devices') {
+        normalizedEvent = { type: 'audio_devices', data: asArray(data.data) }
       } else if (data.type === 'system_state') {
         normalizedEvent = {
           type: 'system_state',

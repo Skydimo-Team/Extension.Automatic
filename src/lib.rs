@@ -667,6 +667,10 @@ impl AutomaticExtension {
             .lock()
             .map_err(|_| "automatic state mutex poisoned".to_string())?;
         match message_type {
+            "audio_devices" => {
+                let devices = self.host.call_json("get_audio_devices", &Value::Null)?;
+                self.host.emit_page("audio_devices", devices);
+            }
             "bootstrap" => {
                 emit_snapshot_locked(&self.host, &state);
                 emit_system_state_locked(&self.host, &state);
@@ -1439,6 +1443,13 @@ fn normalize_actions(actions: Option<&Value>) -> Value {
     Value::Array(rows)
 }
 
+fn normalize_audio_source(source: &Value) -> Option<Value> {
+    let index = u32::try_from(source.get("index")?.as_u64()?).ok()?;
+    let name = source.get("name")?.as_str()?;
+    let kind = source.get("kind")?.as_str().filter(|s| matches!(*s, "Input" | "Output"))?;
+    Some(json!({ "index": index, "name": name, "kind": kind }))
+}
+
 fn normalize_action(action: &Value) -> Option<Value> {
     let object = action.as_object()?;
     let scope = object.get("scope")?;
@@ -1455,6 +1466,9 @@ fn normalize_action(action: &Value) -> Option<Value> {
             .or_else(|| object.get("effect_id")),
     ) {
         row.insert("effectId".into(), Value::String(effect_id));
+        if let Some(source) = object.get("audioSource").and_then(normalize_audio_source) {
+            row.insert("audioSource".into(), source);
+        }
     }
     row.insert(
         "params".into(),

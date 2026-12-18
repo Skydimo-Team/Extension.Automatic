@@ -131,6 +131,7 @@ export type EffectParam =
   | MultiColorParam
 
 export interface EffectInfo {
+  permissions?: string[]
   id: string
   name: string
   description?: string
@@ -138,7 +139,14 @@ export interface EffectInfo {
   params: EffectParam[]
 }
 
+export interface AudioSource {
+  index: number
+  name: string
+  kind: 'Input' | 'Output'
+}
+
 export interface ScopeAction {
+  audioSource?: AudioSource
   scope: ScopeRef
   effectId?: string
   params?: Record<string, EffectParamValue>
@@ -269,6 +277,7 @@ export interface ScopeOption {
 
 export type BridgeEvent =
   | { type: 'snapshot'; data: SnapshotPayload }
+  | { type: 'audio_devices'; data: AudioSource[] }
   | { type: 'system_state'; data: SystemStatePayload }
   | { type: 'scheduler_state'; data: SchedulerStatePayload }
   | { type: 'activity'; data: ActivityEntry[] }

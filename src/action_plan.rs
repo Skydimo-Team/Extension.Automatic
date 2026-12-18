@@ -2,8 +2,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
-/// The Host owns both temporary state and manual-intervention holds. A plugin
-/// must never infer ownership from equal values or replay unguarded setters.
+/// Core validates and applies a trigger once per device. Keep sending the
+/// selected plan so Core sees rule transitions, releases and new devices.
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct ApplyResult {
     pub applied: Vec<Value>,
@@ -41,6 +41,7 @@ pub(super) fn reconcile_with(
         "plan_key": plan_key,
         "actions": if plan_key.is_some() { actions } else { &[] },
         "resume_manual": resume_manual,
+        "apply_once": true,
     });
     let result = call("reconcile_automation", &request).and_then(|response| {
         serde_json::from_value(response)
@@ -88,7 +89,7 @@ mod tests {
         let result = reconcile_with(Some("rule:1"), &actions, false, |method, request| {
             calls += 1;
             assert_eq!(method, "reconcile_automation");
-            assert_eq!(request, &json!({ "plan_key": "rule:1", "actions": actions, "resume_manual": false }));
+            assert_eq!(request, &json!({ "plan_key": "rule:1", "actions": actions, "resume_manual": false, "apply_once": true }));
             Ok(success())
         });
         assert_eq!(calls, 1);
@@ -126,7 +127,7 @@ mod tests {
     fn idle_disable_and_stop_explicitly_release_instead_of_forgetting_state() {
         let result = reconcile_with(None, &[json!({ "brightness": 30 })], false, |method, request| {
             assert_eq!(method, "reconcile_automation");
-            assert_eq!(request, &json!({ "plan_key": null, "actions": [], "resume_manual": false }));
+            assert_eq!(request, &json!({ "plan_key": null, "actions": [], "resume_manual": false, "apply_once": true }));
             Ok(success())
         });
         assert!(result.errors.is_empty());

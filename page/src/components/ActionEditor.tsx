@@ -13,6 +13,7 @@ import type { ReactNode } from 'react'
 import { useState } from 'react'
 import { t } from '../i18n'
 import type {
+  AudioSource,
   EffectInfo,
   EffectParamValue,
   ScopeAction,
@@ -28,6 +29,7 @@ import {
 interface Props {
   actions: ScopeAction[]
   effects: EffectInfo[]
+  audioDevices: AudioSource[]
   scopeOptions: ScopeOption[]
   onChange: (next: ScopeAction[]) => void
 }
@@ -238,7 +240,42 @@ function ParameterFields(props: {
   )
 }
 
-export function ActionEditor({ actions, effects, scopeOptions, onChange }: Props) {
+function sourceKey(source: AudioSource) {
+  return JSON.stringify([source.kind, source.name, source.index])
+}
+
+function AudioSourceField({ devices, source, onChange }: {
+  devices: AudioSource[]
+  source?: AudioSource
+  onChange: (next?: AudioSource) => void
+}) {
+  const matches = source ? devices.filter(d => d.kind === source.kind && (
+    source.index === 0xffffffff ? d.index === 0xffffffff : d.index !== 0xffffffff && d.name === source.name
+  )) : []
+  const current = matches.find(d => d.index === source?.index) ?? (matches.length === 1 ? matches[0] : undefined)
+  return (
+    <Field.Root>
+      <Field.Label>{t('audioSource')}</Field.Label>
+      <SelectField
+        value={current ? sourceKey(current) : source ? 'missing' : ''}
+        onChange={value => {
+          const device = devices.find(d => sourceKey(d) === value)
+          onChange(device && { index: device.index, name: device.name, kind: device.kind })
+        }}
+      >
+        <option value="">{t('keepCurrent')}</option>
+        {source && !current && <option value="missing" disabled>{source.name} · {t('audioMissing')}</option>}
+        {devices.map(d => (
+          <option key={sourceKey(d)} value={sourceKey(d)}>
+            {d.index === 0xffffffff ? t('defaultOutput') : `${t(d.kind === 'Input' ? 'audioInput' : 'audioOutput')} · ${d.name}`}
+          </option>
+        ))}
+      </SelectField>
+    </Field.Root>
+  )
+}
+
+export function ActionEditor({ actions, effects, audioDevices, scopeOptions, onChange }: Props) {
   const [showDetailedScopes, setShowDetailedScopes] = useState(false)
   const hasDetailedScopes = scopeOptions.some((option) => option.scope.output_id !== undefined)
   function updateAction(index: number, nextAction: ScopeAction) {
@@ -336,6 +373,7 @@ export function ActionEditor({ actions, effects, scopeOptions, onChange }: Props
                     updateAction(index, {
                       ...action,
                       effectId: value || undefined,
+                      audioSource: nextEffect?.permissions?.includes('audio:capture') ? action.audioSource : undefined,
                       params: nextEffect ? getEffectDefaults(nextEffect) : {},
                     })
                   }}
@@ -349,6 +387,10 @@ export function ActionEditor({ actions, effects, scopeOptions, onChange }: Props
                 </SelectField>
               </Field.Root>
 
+              {effect?.permissions?.includes('audio:capture') && (
+                <AudioSourceField devices={audioDevices} source={action.audioSource}
+                  onChange={audioSource => updateAction(index, { ...action, audioSource })} />
+              )}
               <Field.Root>
                 <Field.Label>{t('brightness')}</Field.Label>
                 <Input
